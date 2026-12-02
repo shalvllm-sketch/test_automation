@@ -11,30 +11,35 @@
   body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif;padding:16px 16px 80px}
   h1{font-size:18px;margin:0 0 4px}
   .sub{color:var(--mut);margin:0 0 14px}
-  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:12px;max-width:1000px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:12px;max-width:1100px}
   .step{font-weight:600;margin-bottom:8px}
   .step b{display:inline-block;width:22px;height:22px;line-height:22px;text-align:center;border-radius:50%;background:var(--acc);color:#fff;font-size:12px;margin-right:6px}
   button{padding:8px 16px;border-radius:7px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit;cursor:pointer}
   button.p{background:var(--acc);color:#fff;border-color:var(--acc)}
   button:disabled{opacity:.45;cursor:not-allowed}
   .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-  .bar{height:8px;background:var(--line);border-radius:6px;overflow:hidden;margin:10px 0 4px}
+  .bar{height:8px;background:var(--line);border-radius:6px;overflow:hidden;margin:4px 0}
   .bar>i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
   .stat{color:var(--mut);font-size:13px}
+  .vas{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin:10px 0}
+  .va{border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+  .va label{font-weight:600}
   table{width:100%;border-collapse:collapse;font-size:13px}
   th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
   th{color:var(--mut);font-weight:600;position:sticky;top:0;background:var(--card)}
-  .tw{max-height:380px;overflow:auto}
+  .tw{max-height:420px;overflow:auto}
   td.m{font-family:ui-monospace,Menlo,monospace;font-size:12px;word-break:break-all}
   .OK{color:var(--ok);font-weight:600}.BAD{color:var(--bad);font-weight:600}.WARN{color:var(--warn);font-weight:600}
+  #frames{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin-top:8px}
+  #frames iframe{width:100%;height:230px;border:1px solid var(--line);border-radius:8px;background:#fff}
   #log{height:140px;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:8px;font:12px/1.4 ui-monospace,Menlo,monospace;white-space:pre-wrap;margin-top:8px}
   details summary{cursor:pointer;color:var(--mut)}
   .err{color:var(--bad)}
 </style>
 </head>
 <body>
-<h1>Netomi Widget Test Runner</h1>
-<p class="sub">Upload your test sheet, run it, download the output with a conversation ID for every row. Keep this tab open and visible while it runs.</p>
+<h1>Netomi Widget Test Runner &middot; Staging</h1>
+<p class="sub">Upload your test sheet and it runs on all 3 VAs, one VA after another. Download one output file with a conversation ID per VA for every row. Keep this tab open and visible while it runs.</p>
 
 <div class="card">
   <div class="step"><b>A</b>Upload the test file (.xlsx or .csv)</div>
@@ -44,14 +49,15 @@
 
 <div class="card">
   <div class="step"><b>B</b>Run</div>
+  <div class="vas" id="vas"></div>
   <div class="row">
     <button class="p" id="start" disabled>▶ Run all test cases</button>
     <button id="pause" disabled>⏸ Pause</button>
     <button id="stop" disabled>■ Stop</button>
     <button id="reset">Start over</button>
   </div>
-  <div class="bar"><i id="prog"></i></div>
-  <div class="stat" id="status">Waiting for a file.</div>
+  <div class="stat" id="status" style="margin-top:8px">Waiting for a file.</div>
+  <details open style="margin-top:8px"><summary>Live widget (current VA)</summary><div id="frames"></div></details>
 </div>
 
 <div class="card">
@@ -60,104 +66,128 @@
     <button class="p" id="xlsx" disabled>Download output (.xlsx)</button>
     <button id="csv" disabled>Download output (.csv)</button>
   </div>
-  <div class="stat" style="margin-top:6px">Contains every input column plus: Conversation ID, Run result, Run time. Works any time, even after Stop.</div>
+  <div class="stat" style="margin-top:6px">Contains every input column plus, for each VA: Conversation ID, Run result, Run time. Works any time, even after Stop.</div>
 </div>
 
 <div class="card">
-  <div class="tw"><table id="tbl"><thead><tr><th>Case</th><th>First message</th><th>Conversation ID</th><th>Result</th></tr></thead><tbody></tbody></table></div>
-  <div class="stat" style="margin-top:8px">OK = conversation ID captured. NO_ID = widget gave no ID (find it in Transcripts by time). SAME_ID = widget reused the previous conversation.</div>
+  <div class="tw"><table id="tbl"><thead></thead><tbody></tbody></table></div>
+  <div class="stat" style="margin-top:8px">OK = conversation ID captured. NO_ID = widget gave no ID (find it in Transcripts by time). SAME_ID = widget reused the previous conversation. TIMEOUT/ERROR = that VA's widget got stuck on this case.</div>
 </div>
 
 <div class="card"><details><summary>Troubleshooting log</summary><div id="log"></div></details></div>
 
 <script>
 (function(){
-/* ===== hard-coded for QA ===== */
-const BOT_REF='b5de30a3-2ad4-43e7-a032-45d9be3ab362';
-const SCRIPT_URL='https://chatapps-qa-a.netomi.com/app/script.js';
-const REPLY_WAIT=8, SETTLE=2, CONV_WAIT=10, END_WAIT=3;   // seconds
+/* ===== hard-coded: STAGING (SANDBOX env), 3 VAs. IDs live in worker.html ===== */
+const VAS=[{key:'intl',name:'Paramount International'},{key:'dom',name:'Paramount Domestic'},{key:'pluto',name:'Pluto TV'}];
 const QUERY_COL='User query', CASE_COL='Test Conversation ID';
 const XLSX_LIB='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
-/* ============================= */
+/* ========================================================================== */
 const $=id=>document.getElementById(id);
-const LS='nwtr_state_v2';
-let headers=[], rows=[], cases=[], results={}, idx=0, fname='';
-let running=false, paused=false, stopReq=false, widgetReady=false;
-let curConv='', lastCaseConv='', replySeq=0, replyEvents=false;
-const UUID=/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+const LS='nwtr_multi_v1';
+let headers=[], rows=[], cases=[], results={}, fname='', lastConv='';
+let running=false, paused=false, stopReq=false;
+const W={};   // key -> {frame, ready, inflight, last, attempts, finished}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+VAS.forEach(v=>results[v.key]={});
 
 function log(m){const el=$('log');el.textContent+=new Date().toISOString().slice(11,23)+'  '+m+'\n';el.scrollTop=el.scrollHeight}
-function save(auto){try{localStorage.setItem(LS,JSON.stringify({headers,rows,cases,results,idx,fname,lastCaseConv,auto:!!auto}))}catch(e){}}
+function save(){try{localStorage.setItem(LS,JSON.stringify({headers,rows,cases,results,fname,lastConv}))}catch(e){}}
 function setStatus(s){$('status').textContent=s}
+const sel=()=>VAS.filter(v=>$('chk_'+v.key).checked);
 
-/* ---- conversation id capture ---- */
-function findKey(o,k,d){d=d||0;if(!o||typeof o!=='object'||d>6)return '';if(typeof o[k]==='string'&&UUID.test(o[k]))return o[k];
-  for(const x in o){const r=findKey(o[x],k,d+1);if(r)return r}return ''}
-function noteConv(id,src){if(id&&id!==curConv){curConv=id;log('conversationId -> '+id+'  ['+src+']')}}
-function onEvent(name,d){noteConv(findKey(d,'conversationId'),name);if(name==='VA_RESPONSE_RECEIVED'){replyEvents=true;replySeq++}}
-window.addEventListener('message',e=>{try{const d=typeof e.data==='string'?JSON.parse(e.data):e.data;if(!d||typeof d!=='object')return;
-  const id=findKey(d,'conversationId');if(id)noteConv(id,'postMessage')}catch(_){}});
+/* ---- VA panels ---- */
+$('vas').innerHTML=VAS.map(v=>'<div class="va"><label><input type="checkbox" id="chk_'+v.key+'" checked> '+v.name+'</label>'+
+  '<div class="bar"><i id="bar_'+v.key+'"></i></div><div class="stat" id="st_'+v.key+'">Idle</div></div>').join('');
+const doneCount=k=>Object.keys(results[k]||{}).length;
+function vaStat(k,t){$('st_'+k).textContent=doneCount(k)+' / '+cases.length+' done'+(t?' · '+t:'')}
 
-/* ---- widget ---- */
-function loadWidget(){
-  return new Promise((res,rej)=>{
-    if(widgetReady)return res();
-    const ns=document.createElement('script');ns.src=SCRIPT_URL;ns.type='text/javascript';ns.async=true;ns.setAttribute('botRefId',BOT_REF);
-    ns.onerror=()=>rej(new Error('Could not load the Netomi widget (check network/VPN).'));
-    ns.onload=()=>{const t0=Date.now();(function w(){
-      if(window.Netomi&&window.Netomi.chat&&window.Netomi.chat.init){
-        window.Netomi.chat.init(()=>{
-          ['ON_NEW_CONVERSATION','USER_MESSAGE_SENT','VA_RESPONSE_RECEIVED','USER_OPEN_WIDGET','END_CHAT_CONFIRM','CHAT_END_PILL'].forEach(ev=>{
-            try{window.Netomi.chat.subscribe(ev,d=>onEvent(ev,d))}catch(e){}});
-          widgetReady=true;log('widget ready');try{window.Netomi.chat.openWidget&&window.Netomi.chat.openWidget()}catch(e){}
-          setTimeout(res,2500)});
-      }else if(Date.now()-t0>20000)rej(new Error('Widget did not start within 20 seconds.'));else setTimeout(w,200)})()};
-    document.head.appendChild(ns);
+/* ---- running ---- */
+function nextCase(k){return cases.find(c=>!results[k][c.id])}
+function send(k,m){const w=W[k];if(w&&w.frame.contentWindow)w.frame.contentWindow.postMessage(Object.assign({nwtr:1},m),'*')}
+function dispatch(k){
+  const w=W[k];if(!w||w.finished)return;
+  if(stopReq){send(k,{type:'stop'});return}
+  if(paused){send(k,{type:'idle'});return}
+  const c=nextCase(k);
+  if(!c){w.finished=true;send(k,{type:'done'});vaStat(k,'finished');checkAllDone();return}
+  w.inflight=c;w.ready=false;w.last=Date.now();
+  vaStat(k,'case '+c.id);send(k,{type:'job',case:{id:c.id,texts:c.texts},lastConv:lastConv||''});
+}
+function onResult(k,id,res){
+  const w=W[k];results[k][id]=res;if(res.conv)lastConv=res.conv;
+  if(w){w.inflight=null;w.last=Date.now()}
+  save();render();vaStat(k,'case '+id+' '+res.result);
+}
+window.addEventListener('message',e=>{
+  const d=e.data;if(!d||d.nwtr!==1||!d.va||!W[d.va]||e.source!==W[d.va].frame.contentWindow)return;
+  const k=d.va,w=W[k];w.last=Date.now();
+  if(d.type==='ready'){w.ready=true;dispatch(k)}
+  else if(d.type==='result')onResult(k,d.caseId,d.res);
+  else if(d.type==='error'){log(k+': '+d.msg);vaStat(k,'widget error, retrying')}
+  else if(d.type==='log')log(k+': '+d.msg);
+});
+function frameUrl(k){return 'worker.html?va='+k+'&r='+Date.now()}
+let queue=[], qi=0;
+function startVa(){
+  const v=queue[qi],box=$('frames');box.innerHTML='';
+  const f=document.createElement('iframe');f.title=v.name;box.appendChild(f);
+  W[v.key]={frame:f,ready:false,inflight:null,last:Date.now(),attempts:{},finished:false};
+  setStatus('Running '+v.name+' ('+(qi+1)+' of '+queue.length+' VAs)…');log('starting VA: '+v.name);
+  f.src=frameUrl(v.key);
+}
+function watchdog(){
+  if(!running||paused)return;
+  Object.keys(W).forEach(k=>{
+    const w=W[k];if(w.finished||stopReq)return;
+    const limit=w.inflight?(40+w.inflight.texts.length*25)*1000:70000;
+    if(Date.now()-w.last<limit)return;
+    if(w.inflight){
+      const id=w.inflight.id;w.attempts[id]=(w.attempts[id]||0)+1;
+      log(k+': case '+id+' timed out (attempt '+w.attempts[id]+')');
+      if(w.attempts[id]>=2){results[k][id]={conv:'',result:'TIMEOUT',time:new Date().toISOString().replace('T',' ').slice(0,19)};w.inflight=null;save();render()}
+    }else log(k+': widget did not start, reloading');
+    w.ready=false;w.last=Date.now();w.frame.src=frameUrl(k);
   });
 }
-const pub=(t,d)=>window.Netomi.chat.publish(t,d);
-
-/* ---- run ---- */
-async function runCase(c){
-  const n=c.id;const res={conv:'',result:'',time:new Date().toISOString().replace('T',' ').slice(0,19)};
-  for(let i=0;i<c.texts.length&&!stopReq;i++){
-    const text=c.texts[i];setStatus('Case '+n+' ('+(idx+1)+' of '+cases.length+'): sending "'+text.slice(0,50)+'"');
-    const rs=replySeq;pub('SEND_MESSAGE_IN_WIDGET',{text:text,label:text});log('sent: '+text);
-    if(i===0){const t0=Date.now();while(Date.now()-t0<CONV_WAIT*1000&&(!curConv||curConv===lastCaseConv)&&!stopReq)await sleep(250)}
-    if(replyEvents){const t0=Date.now();while(Date.now()-t0<REPLY_WAIT*1000&&replySeq===rs&&!stopReq)await sleep(250);await sleep(SETTLE*1000)}
-    else await sleep(REPLY_WAIT*1000);
-  }
-  setStatus('Case '+n+': ending chat');try{pub('END_SESSION')}catch(e){log('END_SESSION failed: '+e)}
-  await sleep(END_WAIT*1000);
-  res.conv=curConv;res.result=!res.conv?'NO_ID':(res.conv===lastCaseConv?'SAME_ID':'OK');
-  if(res.conv)lastCaseConv=res.conv;
-  return res;
+setInterval(watchdog,4000);
+function checkAllDone(){
+  qi++;
+  if(qi<queue.length){setTimeout(startVa,800);return}
+  running=false;$('pause').disabled=$('stop').disabled=true;render();
+  setStatus('Done — '+cases.length+' test cases run on '+queue.length+' VA(s). Download the output file (step C).');log('finished');
 }
-function render(){
-  const tb=$('tbl').tBodies[0];tb.innerHTML='';
-  cases.forEach(c=>{const r=results[c.id];if(!r)return;const tr=tb.insertRow();
-    [c.id,c.texts[0],r.conv,r.result].forEach((v,i)=>{const td=tr.insertCell();td.textContent=v;if(i===2)td.className='m';
-      if(i===3)td.className=v==='OK'?'OK':(v==='SAME_ID'?'WARN':'BAD')})});
-  $('prog').style.width=(cases.length?Math.round(100*Object.keys(results).length/cases.length):0)+'%';
-  $('xlsx').disabled=$('csv').disabled=!Object.keys(results).length;
-  $('start').disabled=running||!cases.length;
-}
-async function loop(){
-  if(running)return;running=true;stopReq=false;paused=false;
+function start(){
+  if(running||!cases.length||!sel().length)return;
+  running=true;stopReq=false;paused=false;$('pause').textContent='⏸ Pause';
   $('start').disabled=true;$('pause').disabled=$('stop').disabled=false;
-  try{
-    setStatus('Loading the chat widget…');await loadWidget();
-    while(idx<cases.length&&!stopReq){
-      while(paused&&!stopReq)await sleep(300);
-      const c=cases[idx];results[c.id]=await runCase(c);idx++;render();save(false);
-      if(stopReq)break;
-      if(idx<cases.length){save(true);setStatus('Starting next case…');await sleep(500);location.reload();return}
-    }
-    setStatus(stopReq?'Stopped. You can still download the output.':'Done — '+cases.length+' test cases run. Download the output file (step C).');
-    if(!stopReq)log('finished');
-  }catch(e){setStatus('Error: '+e.message);log('ERROR '+(e.stack||e))}
-  running=false;$('pause').disabled=$('stop').disabled=true;render();save(false);
+  queue=sel();qi=0;startVa();
+}
+$('start').onclick=start;
+$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'▶ Resume':'⏸ Pause';
+  setStatus(paused?'Paused (each VA finishes its current case first).':'Running…');
+  if(!paused)Object.keys(W).forEach(k=>{if(W[k].ready)dispatch(k)})};
+$('stop').onclick=()=>{stopReq=true;paused=false;running=false;Object.keys(W).forEach(k=>send(k,{type:'stop'}));
+  $('pause').disabled=$('stop').disabled=true;setStatus('Stopped. You can still download the output.');render()};
+$('reset').onclick=()=>{if(confirm('Clear the loaded file and all results?')){try{localStorage.removeItem(LS)}catch(e){}location.reload()}};
+
+/* ---- table ---- */
+function render(){
+  const th=$('tbl').tHead;
+  th.innerHTML='<tr><th>Case</th><th>First message</th>'+VAS.map(v=>'<th>'+v.name+' · Conversation ID</th><th>Result</th>').join('')+'</tr>';
+  const tb=$('tbl').tBodies[0];tb.innerHTML='';
+  cases.forEach(c=>{
+    if(!VAS.some(v=>results[v.key][c.id]))return;
+    const tr=tb.insertRow();
+    [c.id,c.texts[0]].forEach(t=>{tr.insertCell().textContent=t});
+    VAS.forEach(v=>{const r=results[v.key][c.id]||{};
+      const a=tr.insertCell();a.textContent=r.conv||'';a.className='m';
+      const b=tr.insertCell();b.textContent=r.result||'';b.className=r.result==='OK'?'OK':(r.result==='SAME_ID'?'WARN':(r.result?'BAD':''))});
+  });
+  VAS.forEach(v=>{$('bar_'+v.key).style.width=(cases.length?Math.round(100*doneCount(v.key)/cases.length):0)+'%';if(!W[v.key])vaStat(v.key,'')});
+  const any=VAS.some(v=>doneCount(v.key));
+  $('xlsx').disabled=$('csv').disabled=!any;
+  $('start').disabled=running||!cases.length;
 }
 
 /* ---- upload ---- */
@@ -173,22 +203,30 @@ function setCases(){
     if(!g.has(id))g.set(id,{id:id,texts:[],rowIdx:[]});const c=g.get(id);c.texts.push(q);c.rowIdx.push(ri)});
   cases=[...g.values()];
 }
+function parseCsv(t){const rs=[];let r=[],c='',q=false;for(let i=0;i<t.length;i++){const ch=t[i];
+  if(q){if(ch==='"'){if(t[i+1]==='"'){c+='"';i++}else q=false}else c+=ch}
+  else if(ch==='"'&&c==='')q=true;else if(ch===','){r.push(c);c=''}
+  else if(ch==='\n'||ch==='\r'){if(ch==='\r'&&t[i+1]==='\n')i++;r.push(c);rs.push(r);r=[];c=''}else c+=ch}
+  if(c!==''||r.length){r.push(c);rs.push(r)}return rs}
 $('file').onchange=async ev=>{
   const f=ev.target.files[0];if(!f)return;
-  try{await loadLib();const wb=XLSX.read(await f.arrayBuffer(),{type:'array'});
-    const a=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,defval:''});
+  try{let a;
+    if(/\.csv$/i.test(f.name))a=parseCsv(await f.text());
+    else{await loadLib();const wb=XLSX.read(await f.arrayBuffer(),{type:'array'});a=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,defval:''})}
     headers=a[0].map(String);rows=a.slice(1).filter(r=>r.some(x=>String(x).trim()!==''));fname=f.name;
-    setCases();results={};idx=0;lastCaseConv='';save(false);render();
-    $('info').className='stat';$('info').textContent=fname+': '+cases.length+' test cases, '+rows.length+' rows loaded.';
+    setCases();VAS.forEach(v=>results[v.key]={});lastConv='';save();render();
+    $('info').className='stat';$('info').textContent=fname+': '+cases.length+' test cases, '+rows.length+' rows loaded. Each will run on every ticked VA, one VA after another.';
     setStatus('Ready. Click "Run all test cases".');
   }catch(e){$('info').className='err';$('info').textContent='Could not use this file: '+e.message}
 };
 
 /* ---- download ---- */
 function outTable(){
-  const resRow={};cases.forEach(c=>c.rowIdx.forEach(ri=>resRow[ri]=results[c.id]));
-  const H=headers.concat(['Conversation ID','Run result','Run time (UTC)']);
-  const body=rows.map((r,ri)=>{const x=resRow[ri]||{};return r.concat([x.conv||'',x.result||(results&&Object.keys(results).length?'NOT_RUN':''),x.time||''])});
+  const H=headers.slice(),anyRun=VAS.some(v=>doneCount(v.key));
+  VAS.forEach(v=>H.push(v.name+' - Conversation ID',v.name+' - Run result',v.name+' - Run time (UTC)'));
+  const rowCase={};cases.forEach(c=>c.rowIdx.forEach(ri=>rowCase[ri]=c));
+  const body=rows.map((r,ri)=>{const out=r.slice();const c=rowCase[ri];
+    VAS.forEach(v=>{const x=c?results[v.key][c.id]:null;out.push(x?x.conv:'',x?x.result:(anyRun&&c?'NOT_RUN':''),x?x.time:'')});return out});
   return [H].concat(body);
 }
 function stamp(){return new Date().toISOString().replace(/[:T]/g,'-').slice(0,16)}
@@ -197,16 +235,12 @@ function base(){return (fname||'tests').replace(/\.[^.]+$/,'')+'_OUTPUT_'+stamp(
 $('xlsx').onclick=async()=>{try{await loadLib();const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(outTable()),'Output');XLSX.writeFile(wb,base()+'.xlsx')}catch(e){alert(e.message+' Use the .csv button.')}};
 $('csv').onclick=()=>{const q=v=>'"'+String(v).replace(/"/g,'""')+'"';dl(base()+'.csv',new Blob(['﻿'+outTable().map(r=>r.map(q).join(',')).join('\r\n')],{type:'text/csv'}))};
 
-$('start').onclick=loop;
-$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'▶ Resume':'⏸ Pause';setStatus(paused?'Paused.':'Running…')};
-$('stop').onclick=()=>{stopReq=true;paused=false};
-$('reset').onclick=()=>{if(confirm('Clear the loaded file and all results?')){try{localStorage.removeItem(LS)}catch(e){}location.reload()}};
-
-/* ---- resume after reload ---- */
+/* ---- restore previous session ---- */
 try{const s=JSON.parse(localStorage.getItem(LS)||'null');
-  if(s&&s.cases&&s.cases.length){headers=s.headers;rows=s.rows;cases=s.cases;results=s.results||{};idx=s.idx||0;fname=s.fname||'';lastCaseConv=s.lastCaseConv||'';
+  if(s&&s.cases&&s.cases.length){headers=s.headers;rows=s.rows;cases=s.cases;results=s.results||{};fname=s.fname||'';lastConv=(typeof s.lastConv==='string'?s.lastConv:'');
+    VAS.forEach(v=>{if(!results[v.key])results[v.key]={}});
     $('info').textContent=(fname||'Previous file')+': '+cases.length+' test cases, '+rows.length+' rows loaded.';
-    if(s.auto)setTimeout(loop,300);else setStatus(Object.keys(results).length?'Previous results kept. Download them, or click Run to continue.':'Ready. Click "Run all test cases".')}}catch(e){}
+    setStatus(VAS.some(v=>doneCount(v.key))?'Previous results kept. Download them, or click Run to continue where it stopped.':'Ready. Click "Run all test cases".')}}catch(e){}
 render();
 })();
 </script>

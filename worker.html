@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VA worker</title>
+<style>body{margin:0;font:12px/1.4 system-ui,sans-serif;color:#555;padding:6px}#s{white-space:pre-wrap}</style>
+</head>
+<body>
+<div id="s">starting…</div>
+<script>
+/* Worker: runs one test case at a time for ONE VA, controlled by index.html (the parent page).
+   Flow: load widget -> tell parent "ready" -> parent sends a case -> send messages, end chat ->
+   report result -> reload (fresh conversation ID) -> repeat. */
+(function(){
+/* ===== hard-coded: STAGING (SANDBOX env) ===== */
+const SCRIPT_URL='https://chatapps-us.netomi.com/app/script.js';
+const VAS={
+  intl:  {name:'Paramount International', botRef:'a6712159-6a5d-4053-bb8f-a2ac9159a4de'},
+  dom:   {name:'Paramount Domestic',      botRef:'40ba7af2-c857-40ba-aeba-2b8dce6f4b09'},
+  pluto: {name:'Pluto TV',                botRef:'f402cd7d-a4fd-4ad5-a645-78e185379c62'}
+};
+const REPLY_WAIT=8, SETTLE=2, CONV_WAIT=10, END_WAIT=3;   // seconds
+/* ============================================= */
+const va=new URLSearchParams(location.search).get('va');
+const cfg=VAS[va];
+const $=id=>document.getElementById(id);
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const UUID=/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+const say=m=>{$('s').textContent=(cfg?cfg.name+': ':'')+m};
+const post=m=>{try{parent.postMessage(Object.assign({nwtr:1,va:va},m),'*')}catch(e){}};
+const plog=m=>post({type:'log',msg:m});
+if(!cfg){say('unknown VA "'+va+'"');return}
+
+let curConv='', lastCaseConv='', replySeq=0, replyEvents=false, widgetReady=false, stopReq=false, busy=false;
+
+function findKey(o,k,d){d=d||0;if(!o||typeof o!=='object'||d>6)return '';if(typeof o[k]==='string'&&UUID.test(o[k]))return o[k];
+  for(const x in o){const r=findKey(o[x],k,d+1);if(r)return r}return ''}
+function noteConv(id,src){if(id&&id!==curConv){curConv=id;plog('conversationId -> '+id+' ['+src+']')}}
+function onEvent(name,d){noteConv(findKey(d,'conversationId'),name);if(name==='VA_RESPONSE_RECEIVED'){replyEvents=true;replySeq++}}
+window.addEventListener('message',e=>{
+  if(e.source===parent){onParent(e.data);return}
+  try{const d=typeof e.data==='string'?JSON.parse(e.data):e.data;if(!d||typeof d!=='object')return;
+    const id=findKey(d,'conversationId');if(id)noteConv(id,'postMessage')}catch(_){}});
+
+function loadWidget(){
+  return new Promise((res,rej)=>{
+    const ns=document.createElement('script');ns.src=SCRIPT_URL;ns.type='text/javascript';ns.async=true;ns.setAttribute('botRefId',cfg.botRef);
+    ns.onerror=()=>rej(new Error('Could not load the Netomi widget (check network/VPN).'));
+    ns.onload=()=>{const t0=Date.now();(function w(){
+      if(window.Netomi&&window.Netomi.chat&&window.Netomi.chat.init){
+        window.Netomi.chat.init(()=>{
+          ['ON_NEW_CONVERSATION','USER_MESSAGE_SENT','VA_RESPONSE_RECEIVED','USER_OPEN_WIDGET','END_CHAT_CONFIRM','CHAT_END_PILL'].forEach(ev=>{
+            try{window.Netomi.chat.subscribe(ev,d=>onEvent(ev,d))}catch(e){}});
+          widgetReady=true;try{window.Netomi.chat.openWidget&&window.Netomi.chat.openWidget()}catch(e){}
+          setTimeout(res,2500)});
+      }else if(Date.now()-t0>20000)rej(new Error('Widget did not start within 20 seconds.'));else setTimeout(w,200)})()};
+    document.head.appendChild(ns);
+  });
+}
+const pub=(t,d)=>window.Netomi.chat.publish(t,d);
+
+async function runCase(c){
+  const res={conv:'',result:'',time:new Date().toISOString().replace('T',' ').slice(0,19)};
+  for(let i=0;i<c.texts.length&&!stopReq;i++){
+    const text=c.texts[i];say('case '+c.id+': sending "'+text.slice(0,40)+'"');
+    const rs=replySeq;pub('SEND_MESSAGE_IN_WIDGET',{text:text,label:text});plog('sent: '+text);
+    if(i===0){const t0=Date.now();while(Date.now()-t0<CONV_WAIT*1000&&(!curConv||curConv===lastCaseConv)&&!stopReq)await sleep(250)}
+    if(replyEvents){const t0=Date.now();while(Date.now()-t0<REPLY_WAIT*1000&&replySeq===rs&&!stopReq)await sleep(250);await sleep(SETTLE*1000)}
+    else await sleep(REPLY_WAIT*1000);
+  }
+  say('case '+c.id+': ending chat');try{pub('END_SESSION')}catch(e){plog('END_SESSION failed: '+e)}
+  await sleep(END_WAIT*1000);
+  res.conv=curConv;res.result=!res.conv?'NO_ID':(res.conv===lastCaseConv?'SAME_ID':'OK');
+  return res;
+}
+
+async function onParent(m){
+  if(!m||m.nwtr!==1)return;
+  if(m.type==='stop'){stopReq=true;return}
+  if(m.type==='idle'){say('idle (waiting)');return}
+  if(m.type==='done'){say('all cases done');return}
+  if(m.type==='job'&&!busy){
+    busy=true;lastCaseConv=m.lastConv||'';
+    try{const res=await runCase(m.case);post({type:'result',caseId:m.case.id,res:res})}
+    catch(e){post({type:'result',caseId:m.case.id,res:{conv:'',result:'ERROR',time:new Date().toISOString().replace('T',' ').slice(0,19)}});plog('ERROR '+e)}
+    setTimeout(()=>location.reload(),500);
+  }
+}
+
+(async()=>{
+  try{say('loading widget…');await loadWidget();say('ready');post({type:'ready'})}
+  catch(e){say('ERROR '+e.message);post({type:'error',msg:e.message})}
+})();
+})();
+</script>
+</body>
+</html>
