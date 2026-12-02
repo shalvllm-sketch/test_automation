@@ -20,7 +20,8 @@ const VAS={
   dom:   {name:'Paramount Domestic',      botRef:'40ba7af2-c857-40ba-aeba-2b8dce6f4b09'},
   pluto: {name:'Pluto TV',                botRef:'f402cd7d-a4fd-4ad5-a645-78e185379c62'}
 };
-const REPLY_WAIT=8, SETTLE=2, CONV_WAIT=10, END_WAIT=3;   // seconds
+const FAST=new URLSearchParams(location.search).get('fast')==='1';   // Fast mode: shorter waits
+const REPLY_WAIT=FAST?6:8, SETTLE=FAST?1:2, CONV_WAIT=10, END_WAIT=FAST?2:3, INIT_SETTLE=FAST?1500:2500;   // seconds / ms
 /* ============================================= */
 const va=new URLSearchParams(location.search).get('va');
 const cfg=VAS[va];
@@ -37,7 +38,7 @@ let curConv='', lastCaseConv='', replySeq=0, replyEvents=false, widgetReady=fals
 function findKey(o,k,d){d=d||0;if(!o||typeof o!=='object'||d>6)return '';if(typeof o[k]==='string'&&UUID.test(o[k]))return o[k];
   for(const x in o){const r=findKey(o[x],k,d+1);if(r)return r}return ''}
 function noteConv(id,src){if(id&&id!==curConv){curConv=id;plog('conversationId -> '+id+' ['+src+']')}}
-function onEvent(name,d){noteConv(findKey(d,'conversationId'),name);if(name==='VA_RESPONSE_RECEIVED'){replyEvents=true;replySeq++}}
+function onEvent(name,d){noteConv(findKey(d,'conversationId'),name);if(name==='VA_RESPONSE_RECEIVED'){if(!replyEvents)plog('reply event works: waits end as soon as the VA answers');replyEvents=true;replySeq++}}
 window.addEventListener('message',e=>{
   if(e.source===parent){onParent(e.data);return}
   try{const d=typeof e.data==='string'?JSON.parse(e.data):e.data;if(!d||typeof d!=='object')return;
@@ -53,7 +54,7 @@ function loadWidget(){
           ['ON_NEW_CONVERSATION','USER_MESSAGE_SENT','VA_RESPONSE_RECEIVED','USER_OPEN_WIDGET','END_CHAT_CONFIRM','CHAT_END_PILL'].forEach(ev=>{
             try{window.Netomi.chat.subscribe(ev,d=>onEvent(ev,d))}catch(e){}});
           widgetReady=true;try{window.Netomi.chat.openWidget&&window.Netomi.chat.openWidget()}catch(e){}
-          setTimeout(res,2500)});
+          setTimeout(res,INIT_SETTLE)});
       }else if(Date.now()-t0>20000)rej(new Error('Widget did not start within 20 seconds.'));else setTimeout(w,200)})()};
     document.head.appendChild(ns);
   });

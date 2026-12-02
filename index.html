@@ -50,6 +50,7 @@
 <div class="card">
   <div class="step"><b>B</b>Run</div>
   <div class="vas" id="vas"></div>
+  <label class="stat" style="display:block;margin:6px 0"><input type="checkbox" id="fast" checked> Fast mode (shorter waits, about 25% quicker; a very slow bot reply may be cut off in the transcript)</label>
   <div class="row">
     <button class="p" id="start" disabled>▶ Run all test cases</button>
     <button id="pause" disabled>⏸ Pause</button>
@@ -67,6 +68,19 @@
     <button id="csv" disabled>Download output (.csv)</button>
   </div>
   <div class="stat" style="margin-top:6px">Contains every input column plus, for each VA: Conversation ID, Run result, Run time. Works any time, even after Stop.</div>
+</div>
+
+<div class="card">
+  <div class="step"><b>D</b>Get the transcripts (optional, saves copy-pasting from Monitor)</div>
+  <div class="stat" style="margin-bottom:8px">Browsers do not let this page read Studio, so this takes one extra click inside Studio:</div>
+  <ol class="stat" style="margin:0 0 8px 18px;padding:0">
+    <li>Drag this button to your bookmarks bar (one time):
+      <a id="bm" href="#" style="display:inline-block;padding:4px 10px;border:1px solid var(--acc);border-radius:6px;color:var(--acc);text-decoration:none;font-weight:600">Fetch Studio transcripts</a></li>
+    <li>Download the output file above (step C).</li>
+    <li>Open <b>studio.netomi.com</b>, signed in, and click the bookmark. A small panel opens.</li>
+    <li>Upload the output file in the panel and click <b>Fetch transcripts</b>, then download the result: one row per test case with each VA's transcript, guardrails, and whether your raw text shows in it.</li>
+  </ol>
+  <div class="stat">Can't use bookmarks? <a href="#" id="cp">Copy the helper script</a> and paste it into the browser console (Cmd+Option+J) on the Studio page.</div>
 </div>
 
 <div class="card">
@@ -118,6 +132,7 @@ function onResult(k,id,res){
   const w=W[k];results[k][id]=res;if(res.conv)lastConv=res.conv;
   if(w){w.inflight=null;w.last=Date.now()}
   save();render();vaStat(k,'case '+id+' '+res.result);
+  if(w&&!w.finished&&!nextCase(k)){w.finished=true;vaStat(k,'finished');log(k+': finished');checkAllDone()}
 }
 window.addEventListener('message',e=>{
   const d=e.data;if(!d||d.nwtr!==1||!d.va||!W[d.va]||e.source!==W[d.va].frame.contentWindow)return;
@@ -127,7 +142,8 @@ window.addEventListener('message',e=>{
   else if(d.type==='error'){log(k+': '+d.msg);vaStat(k,'widget error, retrying')}
   else if(d.type==='log')log(k+': '+d.msg);
 });
-function frameUrl(k){return 'worker.html?va='+k+'&r='+Date.now()}
+let fastMode=true;
+function frameUrl(k){return 'worker.html?va='+k+(fastMode?'&fast=1':'')+'&r='+Date.now()}
 let queue=[], qi=0;
 function startVa(){
   const v=queue[qi],box=$('frames');box.innerHTML='';
@@ -161,7 +177,7 @@ function start(){
   if(running||!cases.length||!sel().length)return;
   running=true;stopReq=false;paused=false;$('pause').textContent='⏸ Pause';
   $('start').disabled=true;$('pause').disabled=$('stop').disabled=false;
-  queue=sel();qi=0;startVa();
+  fastMode=$('fast').checked;queue=sel();qi=0;startVa();
 }
 $('start').onclick=start;
 $('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'▶ Resume':'⏸ Pause';
@@ -234,6 +250,12 @@ function dl(name,blob){const a=document.createElement('a');a.href=URL.createObje
 function base(){return (fname||'tests').replace(/\.[^.]+$/,'')+'_OUTPUT_'+stamp()}
 $('xlsx').onclick=async()=>{try{await loadLib();const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(outTable()),'Output');XLSX.writeFile(wb,base()+'.xlsx')}catch(e){alert(e.message+' Use the .csv button.')}};
 $('csv').onclick=()=>{const q=v=>'"'+String(v).replace(/"/g,'""')+'"';dl(base()+'.csv',new Blob(['﻿'+outTable().map(r=>r.map(q).join(',')).join('\r\n')],{type:'text/csv'}))};
+
+/* ---- step D helpers ---- */
+const HELPER=new URL('fetch_transcripts.js',location.href).href;
+$('bm').href="javascript:(function(){var s=document.createElement('script');s.src='"+HELPER+"?'+Date.now();document.body.appendChild(s)})();";
+$('bm').onclick=e=>{e.preventDefault();alert('Do not click it here: drag this button up to your bookmarks bar, then click it while on studio.netomi.com.')};
+$('cp').onclick=async e=>{e.preventDefault();try{const t=await (await fetch(HELPER)).text();await navigator.clipboard.writeText(t);alert('Copied. Open Studio, press Cmd+Option+J (Ctrl+Shift+J on Windows), paste, press Enter.')}catch(x){alert('Could not copy: '+x.message)}};
 
 /* ---- restore previous session ---- */
 try{const s=JSON.parse(localStorage.getItem(LS)||'null');
